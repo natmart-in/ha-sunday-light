@@ -15,9 +15,16 @@ from homeassistant.config_entries import (
 )
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import callback
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
 from .auth import SundayAuthError, SundayInvalidAuth, login
 from .const import (
+    CONF_HOMES,
     CONF_REFRESH_TOKEN,
     CONF_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
@@ -25,6 +32,8 @@ from .const import (
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
 )
+from .models import SundayHome
+from .polling import homes_option
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -114,23 +123,86 @@ class SundayLightConfigFlow(ConfigFlow, domain=DOMAIN):
         return SundayOptionsFlow()
 
 
+def _home_choices(homes: dict[str, SundayHome]) -> list[SelectOptionDict]:
+    """One tick-box per home, by name; same-named homes also show their id."""
+    names = [home.name for home in homes.values()]
+    return [
+        SelectOptionDict(
+            value=home.home_id,
+            label=(
+                home.name
+                if names.count(home.name) == 1
+                else f"{home.name} ({home.home_id})"
+            ),
+        )
+        for home in sorted(homes.values(), key=lambda home: home.name.lower())
+    ]
+
+
 class SundayOptionsFlow(OptionsFlow):
-    """Options: polling interval."""
+    """Options: which homes to use, and the polling interval."""
+
+    # The account's homes as they were when the form was first shown. The
+    # submit is read against this same list, so a reload or an inventory
+    # refresh while the form is open cannot change what a tick means.
+    _homes: dict[str, SundayHome] | None = None
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
+        entry = self.config_entry
+        if self._homes is None:
+            coordinator = getattr(entry, "runtime_data", None)
+            self._homes = dict(coordinator.all_homes) if coordinator else {}
+        homes = self._homes
+        saved_homes: list[str] | None = entry.options.get(CONF_HOMES)
+        # Nothing to pick with one home, unless a saved choice needs undoing.
+        show_homes = len(homes) > 1 or (bool(homes) and saved_homes is not None)
+
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
-        current = self.config_entry.options.get(
-            CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL
-        )
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_SCAN_INTERVAL, default=current): vol.All(
-                    vol.Coerce(int),
-                    vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
-                )
+            options: dict[str, Any] = {
+                CONF_SCAN_INTERVAL: user_input[CONF_SCAN_INTERVAL]
             }
+            if show_homes:
+                value = homes_option(user_input.get(CONF_HOMES) or [], homes)
+                if value is None:
+                    pass  # every home: save no choice
+                elif value:
+                    options[CONF_HOMES] = value
+                else:
+                    # Never save an empty choice: it would load nothing.
+                    errors[CONF_HOMES] = "no_homes"
+            elif saved_homes is not None:
+                # No picker was shown (the homes could not be listed): keep
+                # the saved choice.
+                options[CONF_HOMES] = saved_homes
+            if not errors:
+                return self.async_create_entry(data=options)
+
+        current_interval = (user_input or {}).get(
+            CONF_SCAN_INTERVAL,
+            entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        fields: dict[Any, Any] = {}
+        if show_homes:
+            if user_input is not None:
+                current_homes = user_input.get(CONF_HOMES) or []
+            elif saved_homes is None:
+                current_homes = list(homes)
+            else:
+                current_homes = [hid for hid in saved_homes if hid in homes]
+            fields[vol.Required(CONF_HOMES, default=current_homes)] = SelectSelector(
+                SelectSelectorConfig(
+                    options=_home_choices(homes),
+                    multiple=True,
+                    mode=SelectSelectorMode.LIST,
+                )
+            )
+        fields[vol.Required(CONF_SCAN_INTERVAL, default=current_interval)] = vol.All(
+            vol.Coerce(int),
+            vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
+        )
+        return self.async_show_form(
+            step_id="init", data_schema=vol.Schema(fields), errors=errors
+        )

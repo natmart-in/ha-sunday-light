@@ -29,12 +29,14 @@ ACTIONED_BY = "app"
 # Default fade duration for writes (ms), matching the app.
 DEFAULT_LERP_MS = 250
 
-USER_AGENT = "ha-sunday-light/0.1.1"
+USER_AGENT = "ha-sunday-light/0.1.2"
 
 CONF_REFRESH_TOKEN = "refresh_token"
 CONF_SCAN_INTERVAL = "scan_interval"
+# Home ids to use. Not set means every home on the account.
+CONF_HOMES = "homes"
 
-DEFAULT_SCAN_INTERVAL = 10  # seconds
+DEFAULT_SCAN_INTERVAL = 30  # seconds
 MIN_SCAN_INTERVAL = 5
 MAX_SCAN_INTERVAL = 120
 

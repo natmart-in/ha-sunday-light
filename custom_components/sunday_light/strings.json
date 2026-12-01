@@ -32,9 +32,17 @@
       "init": {
         "title": "Sunday Light options",
         "data": {
+          "homes": "Homes",
           "scan_interval": "Polling interval (seconds)"
+        },
+        "data_description": {
+          "homes": "Home Assistant shows only the lights in the homes you tick. Unticking a home removes its lights from Home Assistant.",
+          "scan_interval": "How often Home Assistant asks the Sunday cloud for the state of your lights. Changes made in the Sunday app show up within this time."
         }
       }
+    },
+    "error": {
+      "no_homes": "Tick at least one home."
     }
   }
 }

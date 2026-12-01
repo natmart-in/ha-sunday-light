@@ -21,9 +21,9 @@ The integration talks to the Sunday cloud — the same API the Sunday app uses.
 There is no local control path on the SL1 today (we are working on adding this), so:
 
 - An internet connection is required for control.
-- State is polled (every 10 seconds by default, configurable). Changes made
+- State is polled (every 30 seconds by default, configurable). Changes made
   from the Sunday app, remote, or schedules appear within one polling
-  interval.
+  interval. Changes made from Home Assistant show straight away.
 
 Schedules, circadian protocols and remote pairing stay in the Sunday app.
 Home Assistant automations and Sunday schedules can coexist — whichever wrote
@@ -58,6 +58,8 @@ Copy `custom_components/sunday_light/` into your Home Assistant
    app). Only a long-lived sign-in token is stored — never your password.
 3. Your lights appear as devices, one light entity each, with their Sunday
    room suggested as the area.
+4. If your Sunday account has more than one home, lights from all of them are
+   added. To choose specific homes, see [Options](#options).
 
 Privacy-conscious alternative: create a separate Sunday account, invite it to
 your home as a **guest** from the Sunday app, and sign in to Home Assistant
@@ -66,8 +68,14 @@ schedules.
 
 ## Options
 
-- **Polling interval** (5–120 s, default 10): Settings → Devices & Services →
-  Sunday Light → Configure.
+Settings → Devices & Services → Sunday Light → Configure.
+
+- **Homes**: shown when your Sunday account has more than one home. Tick the
+  homes to include. Lights in unticked homes are removed from Home Assistant.
+  If every home is ticked, any home added later is included automatically.
+- **Polling interval** (5–120 s, default 30).
+
+Rooms where every light is disabled in Home Assistant are not polled.
 
 ## Entities
 
