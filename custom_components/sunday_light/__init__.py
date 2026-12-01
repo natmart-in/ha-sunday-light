@@ -74,9 +74,7 @@ def _async_remove_unpicked_devices(
     registry = dr.async_get(hass)
     for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
         if _device_lamp_ids(device) & unpicked:
-            registry.async_update_device(
-                device.id, remove_config_entry_id=entry.entry_id
-            )
+            registry.async_remove_device(device.id)
 
 
 async def async_remove_config_entry_device(
