@@ -86,7 +86,8 @@ class TurnOnTarget:
         """Fold a later turn-on into this one; only the values given change.
 
         The fade belongs to the brightness: one given with a colour alone
-        does not replace the fade of a brightness already asked for.
+        does not replace the fade of a brightness already asked for, and
+        before any brightness is asked for it can only lengthen the fade.
 
         False once the running turn-on has read its final values, or has
         ended. The lamp is then on (or the turn-on is over), and the caller
@@ -94,8 +95,11 @@ class TurnOnTarget:
         """
         if not self._open:
             return False
-        if lerp_ms is not None and (brightness is not None or self.brightness is None):
-            self.lerp_ms = lerp_ms
+        if lerp_ms is not None:
+            if brightness is not None:
+                self.lerp_ms = lerp_ms
+            elif self.brightness is None:
+                self.lerp_ms = max(self.lerp_ms, lerp_ms)
         if brightness is not None:
             self.brightness = brightness
         if color_temp_k is not None:

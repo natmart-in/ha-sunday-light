@@ -528,10 +528,15 @@ def test_target_colour_alone_keeps_the_fade_of_a_brightness_asked_for() -> None:
     # A new brightness brings its own fade.
     target.update(brightness=0.5, lerp_ms=1000)
     assert target.lerp_ms == 1000
-    # With no brightness asked for, the colour's fade is the only one.
+    # With no brightness asked for, the colour's fade can lengthen the fade...
     colour_only = TurnOnTarget(None, None, 250)
     colour_only.update(color_temp_k=4000, lerp_ms=1000)
     assert colour_only.lerp_ms == 1000
+    # ...but not shorten it: turn_on(transition 10 s) restores the saved level
+    # over 10 s, whatever fade a colour brings while the lamp is starting.
+    restore = TurnOnTarget(None, None, 10_000)
+    restore.update(color_temp_k=4000, lerp_ms=1000)
+    assert restore.lerp_ms == 10_000
 
 
 def test_run_second_turn_on_asking_for_the_start_level_sends_no_level() -> None:
@@ -822,16 +827,17 @@ def test_turn_ons_turn_off_while_power_on_is_in_flight_stays_shown_as_off() -> N
 
 def test_turn_ons_turn_on_during_the_final_command_is_not_lost() -> None:
     # The join window closes before the final command is sent, so a turn-on
-    # that arrives while that command is in flight sends its own.
+    # that arrives while that command's reply is still on its way sends its
+    # own, and that is the last one the lamp gets.
     class SlowFade(FakeLamp):
         gate: asyncio.Event
         fading = False
 
         async def async_update_lamp(self, lamp_id: str, **kwargs) -> None:
+            await super().async_update_lamp(lamp_id, **kwargs)
             if kwargs.get("lerp_ms") == SOFT_START_FADE_MS:
                 self.fading = True
                 await self.gate.wait()
-            await super().async_update_lamp(lamp_id, **kwargs)
 
     async def scenario():
         lamp = SlowFade()
@@ -846,8 +852,54 @@ def test_turn_ons_turn_on_during_the_final_command_is_not_lost() -> None:
         return lamp
 
     lamp = asyncio.run(scenario())
-    assert ("update", 0.5, None, 3000) in lamp.calls
-    assert ("update", 1.0, None, SOFT_START_FADE_MS) in lamp.calls
+    assert lamp.calls[-2:] == [
+        ("update", 1.0, None, SOFT_START_FADE_MS),
+        ("update", 0.5, None, 3000),
+    ]
+
+
+def test_turn_ons_turn_off_during_the_first_state_read_sends_nothing() -> None:
+    async def scenario():
+        lamp, turn_ons, shown = _new_lamp()
+        gate = asyncio.Event()
+
+        async def slow_read() -> LampState:
+            await gate.wait()
+            return await lamp.async_get_lamp_state("L1")
+
+        first = asyncio.ensure_future(
+            _turn_on(turn_ons, lamp, shown, read_state=slow_read)
+        )
+        await asyncio.sleep(0)  # the first call is now reading the lamp's state
+        turn_ons.turned_off()
+        gate.set()
+        await first
+        return lamp, shown
+
+    lamp, shown = asyncio.run(scenario())
+    assert lamp.calls == []
+    assert shown.is_on is False
+
+
+def test_turn_ons_cancelled_start_does_not_swallow_the_next_turn_on() -> None:
+    async def scenario():
+        lamp, turn_ons, shown = _new_lamp(power_ack=False)
+        first = asyncio.ensure_future(_turn_on(turn_ons, lamp, shown))
+        await _until(lambda: ("power", True) in lamp.calls, first)
+        # A second call has joined; then the first is cancelled mid-wait.
+        await _turn_on(turn_ons, lamp, shown, brightness=1.0)
+        first.cancel()
+        try:
+            await first
+        except asyncio.CancelledError:
+            pass
+        lamp.calls.clear()
+        await _turn_on(turn_ons, lamp, shown, brightness=0.8)
+        return lamp
+
+    lamp = asyncio.run(scenario())
+    # Not folded into the cancelled start: it sends its own command.
+    assert lamp.calls == [("update", 0.8, None, 250)]
 
 
 def test_turn_ons_failed_start_does_not_swallow_the_next_turn_on() -> None:
