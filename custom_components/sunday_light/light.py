@@ -24,7 +24,7 @@ from .api import SundayApiError
 from .const import DEFAULT_LERP_MS, DOMAIN, MAX_KELVIN, MIN_KELVIN
 from .coordinator import SundayCoordinator, SundayData
 from .models import LampState, SundayLampInfo
-from .soft_start import async_run_turn_on, plan_turn_on
+from .soft_start import LampTurnOns
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ class SundayLightEntity(CoordinatorEntity[SundayCoordinator], LightEntity):
         super().__init__(coordinator)
         self._lamp_id = lamp_id
         self._attr_unique_id = lamp_id
-        self._command_seq = 0
+        self._turn_ons = LampTurnOns(lamp_id, default_lerp_ms=DEFAULT_LERP_MS)
 
     @property
     def _info(self) -> SundayLampInfo | None:
@@ -129,44 +129,25 @@ class SundayLightEntity(CoordinatorEntity[SundayCoordinator], LightEntity):
             kelvin = max(
                 MIN_KELVIN, min(MAX_KELVIN, int(kwargs[ATTR_COLOR_TEMP_KELVIN]))
             )
-        lerp_ms = (
-            int(kwargs[ATTR_TRANSITION] * 1000)
-            if ATTR_TRANSITION in kwargs
-            else DEFAULT_LERP_MS
+        transition_ms = (
+            int(kwargs[ATTR_TRANSITION] * 1000) if ATTR_TRANSITION in kwargs else None
         )
-
-        # Every command bumps the counter; a turn-on still in its pauses
-        # stops if a newer command for this lamp has taken over.
-        self._command_seq += 1
-        seq = self._command_seq
-
-        state = self._state
-        if state is None or not state.is_on:
-            # HA's view can be a poll old. Re-read before parking, so a lamp
-            # just turned on elsewhere isn't dipped to the start level.
-            state = await self._async_fresh_state() or state
-        plan = plan_turn_on(
-            is_on=state.is_on if state else None,
-            target_brightness=brightness_api,
-            saved_brightness=state.brightness if state else None,
-            lerp_ms=lerp_ms,
-        )
-        # Power goes through the dedicated endpoint before levels - the
-        # ordering rule the mobile app follows. The soft-start park before it
-        # only sets the saved level while the lamp is dark.
-        await async_run_turn_on(
+        # Soft start from off; a turn-on that arrives while the lamp is still
+        # starting joins the one in progress (see soft_start.LampTurnOns).
+        await self._turn_ons.async_turn_on(
             self.coordinator.api,
-            self._lamp_id,
-            plan,
+            brightness=brightness_api,
             color_temp_k=kelvin,
-            superseded=lambda: self._command_seq != seq,
-            on_progress=lambda brightness: self._apply_optimistic(
-                is_on=True, brightness=brightness, color_temp_k=kelvin
+            transition_ms=transition_ms,
+            known_state=self._state,
+            read_state=self._async_fresh_state,
+            on_progress=lambda brightness, color_temp_k: self._apply_optimistic(
+                is_on=True, brightness=brightness, color_temp_k=color_temp_k
             ),
         )
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        self._command_seq += 1
+        self._turn_ons.turned_off()
         await self.coordinator.api.async_set_power(self._lamp_id, False)
         self._apply_optimistic(is_on=False)
 

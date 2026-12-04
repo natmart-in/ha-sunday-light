@@ -92,7 +92,9 @@ Turning on from off uses a soft start: the light comes on at 5 % and fades up
 to the requested level over at least 2 s. Some lights can restart if they jump
 straight from dark to full power ([#2](https://github.com/natmart-in/ha-sunday-light/issues/2)).
 The integration waits for the light to confirm each step, so it takes a couple
-of seconds before the light appears.
+of seconds before the light appears. A brightness or colour sent while the
+light is still starting (Adaptive Lighting does this) is applied at the end of
+the soft start.
 
 Lights that are offline (powered down at the wall, Wi-Fi lost) show as
 unavailable.
